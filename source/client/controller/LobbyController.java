@@ -109,7 +109,8 @@ public class LobbyController implements ServerListener {
 
                     GameRoomView gameView = new GameRoomView();
                     new GameRoomController(gameView, params[0]);
-                    gameView.updateRoom(params[0], params[1], params[2]);
+                    boolean isWaiting = params.length < 4 || "WAITING".equalsIgnoreCase(params[3]);
+                    gameView.updateRoom(params[0], params[1], params[2], isWaiting);
                     gameView.setVisible(true);
                 }
             } else if ("ERROR".equals(action)) {

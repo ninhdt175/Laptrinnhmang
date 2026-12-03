@@ -7,7 +7,7 @@ import java.awt.event.ActionListener;
 
 public class GameRoomView extends JFrame {
 
-    private JLabel lblRoom, lblTimer, lblWordHint;
+    private JLabel lblRoom, lblHost, lblTimer, lblWordHint;
     private JButton btnStartGame, btnLeave;
     private final ChatBoxPanel chatPanel = new ChatBoxPanel();
     private final JProgressBar timerBar = new JProgressBar(0, 60);
@@ -28,6 +28,7 @@ public class GameRoomView extends JFrame {
         setLayout(new BorderLayout(8, 8));
 
         lblRoom = new JLabel("Phòng", SwingConstants.LEFT);
+        lblHost = new JLabel("Chủ phòng: --", SwingConstants.LEFT);
         lblWordHint = new JLabel("Đang chờ chủ phòng bắt đầu...", SwingConstants.CENTER);
         lblTimer = new JLabel("60", SwingConstants.CENTER);
         btnStartGame = new JButton("Bắt đầu");
@@ -36,8 +37,10 @@ public class GameRoomView extends JFrame {
         JPanel header = new JPanel(new BorderLayout(8, 4));
         header.setBorder(BorderFactory.createEmptyBorder(8, 10, 4, 10));
         header.setBackground(new Color(23, 37, 84));
-        lblRoom.setFont(new Font("Segoe UI", Font.BOLD, 17));
+        lblRoom.setFont(new Font("Segoe UI", Font.BOLD, 15));
         lblRoom.setForeground(Color.WHITE);
+        lblHost.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        lblHost.setForeground(new Color(253, 224, 71));
         lblWordHint.setFont(new Font("Segoe UI", Font.BOLD, 19));
         lblWordHint.setForeground(Color.WHITE);
         lblTimer.setFont(new Font("Segoe UI", Font.BOLD, 22));
@@ -70,7 +73,12 @@ public class GameRoomView extends JFrame {
         headerRight.add(btnStartGame);
         headerRight.add(btnLeave);
 
-        header.add(lblRoom, BorderLayout.WEST);
+        JPanel headerLeft = new JPanel(new GridLayout(2, 1, 0, 2));
+        headerLeft.setBackground(new Color(23, 37, 84));
+        headerLeft.add(lblRoom);
+        headerLeft.add(lblHost);
+
+        header.add(headerLeft, BorderLayout.WEST);
         header.add(lblWordHint, BorderLayout.CENTER);
         header.add(headerRight, BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
@@ -118,11 +126,11 @@ public class GameRoomView extends JFrame {
         lblRoom.setText("Mã phòng: " + roomId + (username != null && !username.isEmpty() ? " | Người chơi: " + username : ""));
     }
 
-    public void updateRoom(String roomId, String players, String hostName) {
+    public void updateRoom(String roomId, String players, String hostName, boolean isWaiting) {
         setRoomLabel(roomId);
+        lblHost.setText("Chủ phòng: " + (hostName != null && !hostName.isEmpty() ? hostName : "--"));
         scorePanel.updatePlayers(players, hostName);
-        btnStartGame.setVisible(hostName.equalsIgnoreCase(
-                client.network.ClientSocketManager.getInstance().getCurrentUsername()));
+        btnStartGame.setVisible(isWaiting && hostName != null && hostName.equalsIgnoreCase(getCurrentUsername()));
     }
 
     public void setTimer(int seconds) {
@@ -182,6 +190,7 @@ public class GameRoomView extends JFrame {
     }
 
     public void showRoundStart(int round, String drawer) {
+        btnStartGame.setVisible(false);
         lblWordHint.setText("Vòng " + round + " – Người vẽ: " + drawer);
         boolean b = drawer.equalsIgnoreCase(getCurrentUsername());
         setGameState(b);

@@ -21,6 +21,7 @@ public class Room {
 
     private final String id;
     private final List<ClientHandler> clients = new CopyOnWriteArrayList<>();
+    private final List<ClientHandler> activePlayers = new CopyOnWriteArrayList<>();
     private final List<Stroke> currentStrokes = new CopyOnWriteArrayList<>();
 
     private volatile ClientHandler host;
@@ -88,14 +89,17 @@ public class Room {
             broadcastRoomUpdate();
             broadcast(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|" + client.getPlayer().getUsername() + " đã tham gia phòng.|#2563EB");
 
-            // Nếu đang trong trận, gửi các nét vẽ hiện tại cho người mới vào xem
-            if (state == State.PLAYING && secretWord != null) {
-                for (Stroke stroke : currentStrokes) {
-                    client.send(Protocol.SYNC_STROKE + "|" + stroke.toProtocolString());
+            // Nếu đang trong ván đấu, người mới vào phải đợi ván kế tiếp
+            if (state != State.WAITING) {
+                client.send(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|Ván đấu đang diễn ra. Bạn đang xem và sẽ tham gia từ ván kế tiếp.|#D97706");
+                if (state == State.PLAYING && secretWord != null) {
+                    for (Stroke stroke : currentStrokes) {
+                        client.send(Protocol.SYNC_STROKE + "|" + stroke.toProtocolString());
+                    }
+                    int elapsed = Math.max(0, ROUND_TIME_SECONDS - timeLeft);
+                    client.send(Protocol.WORD_HINT + "|" + WordDictionary.generateHint(secretWord.getText(), elapsed) + "|" + secretWord.getCategory());
+                    client.send(Protocol.TIMER_TICK + "|" + timeLeft);
                 }
-                int elapsed = Math.max(0, ROUND_TIME_SECONDS - timeLeft);
-                client.send(Protocol.WORD_HINT + "|" + WordDictionary.generateHint(secretWord.getText(), elapsed) + "|" + secretWord.getCategory());
-                client.send(Protocol.TIMER_TICK + "|" + timeLeft);
             }
         }
         return true;
@@ -106,6 +110,13 @@ public class Room {
      */
     public synchronized void removeClient(ClientHandler client) {
         if (clients.remove(client)) {
+            int removedActiveIdx = activePlayers.indexOf(client);
+            if (removedActiveIdx >= 0) {
+                activePlayers.remove(removedActiveIdx);
+                if (removedActiveIdx <= drawerIndex) {
+                    drawerIndex--;
+                }
+            }
             client.setRoom(null);
             broadcast(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|" + client.getPlayer().getUsername() + " đã rời phòng.|#DC2626");
 
@@ -121,11 +132,16 @@ public class Room {
                 broadcast(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|" + host.getPlayer().getUsername() + " đã trở thành chủ phòng mới.|#D97706");
             }
 
+            if (state == State.PLAYING && activePlayers.size() < 2) {
+                endGame();
+                return;
+            }
+
             // Nếu người vẽ rời phòng khi đang chơi -> kết thúc sớm vòng hiện tại
             if (state == State.PLAYING && client.getPlayer().isDrawer()) {
                 broadcast(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|Người vẽ đã thoát game! Chuyển sang vòng tiếp theo...|#DC2626");
                 endRound();
-            } else if (state == State.PLAYING) {
+            } else if (state == State.PLAYING && removedActiveIdx >= 0) {
                 // Kiểm tra xem tất cả người đoán còn lại đã đoán xong chưa
                 checkAllGuessed();
             }
@@ -146,9 +162,13 @@ public class Room {
             requester.send(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|Cần tối thiểu 2 người chơi để bắt đầu!|#DC2626");
             return false;
         }
-        if (state == State.PLAYING) {
+        if (state != State.WAITING) {
             return false;
         }
+
+        // Chốt danh sách người chơi tham gia ván này
+        activePlayers.clear();
+        activePlayers.addAll(clients);
 
         // Đặt lại điểm số của tất cả người chơi
         for (ClientHandler ch : clients) {
@@ -157,7 +177,7 @@ public class Room {
 
         currentRound = 0;
         drawerIndex = -1;
-        totalRounds = Math.max(3, clients.size()); // Mỗi người được vẽ ít nhất 1 lần
+        totalRounds = Math.max(3, activePlayers.size()); // Mỗi người được vẽ ít nhất 1 lần
 
         broadcast(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|Trận đấu bắt đầu! Tổng số vòng: " + totalRounds + "|#16A34A");
         startNextRound();
@@ -169,7 +189,7 @@ public class Room {
      */
     private synchronized void startNextRound() {
         currentRound++;
-        if (currentRound > totalRounds || clients.size() < 2) {
+        if (currentRound > totalRounds || activePlayers.size() < 2) {
             endGame();
             return;
         }
@@ -177,9 +197,9 @@ public class Room {
         state = State.PLAYING;
         currentStrokes.clear();
 
-        // Xoay vòng người vẽ
-        drawerIndex = (drawerIndex + 1) % clients.size();
-        ClientHandler drawer = clients.get(drawerIndex);
+        // Xoay vòng người vẽ trong danh sách người chơi của ván hiện tại
+        drawerIndex = (drawerIndex + 1) % activePlayers.size();
+        ClientHandler drawer = activePlayers.get(drawerIndex);
 
         // Reset trạng thái người chơi
         for (ClientHandler ch : clients) {
@@ -290,10 +310,10 @@ public class Room {
         state = State.GAME_OVER;
         stopTimer();
 
-        // Tìm người thắng có điểm cao nhất
+        // Tìm người thắng có điểm cao nhất trong ván
         ClientHandler winner = null;
         int maxScore = -1;
-        for (ClientHandler ch : clients) {
+        for (ClientHandler ch : (activePlayers.isEmpty() ? clients : activePlayers)) {
             if (ch.getPlayer().getScore() > maxScore) {
                 maxScore = ch.getPlayer().getScore();
                 winner = ch;
@@ -306,6 +326,7 @@ public class Room {
         broadcast(Protocol.GAME_OVER + "|" + winnerName + "|" + finalScores);
         broadcast(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|Trận đấu đã kết thúc! Người chiến thắng là: " + winnerName + " (" + maxScore + " điểm)|#7C3AED");
 
+        activePlayers.clear();
         state = State.WAITING;
         broadcastRoomUpdate();
     }
@@ -356,6 +377,12 @@ public class Room {
 
         // Nếu đang trong trận đấu
         if (state == State.PLAYING) {
+            // Người vào sau khi ván đã bắt đầu không được đoán/làm lộ từ
+            if (!activePlayers.contains(sender)) {
+                sender.send(Protocol.CHAT_MESSAGE + "|HỆ THỐNG|Ván đấu đang diễn ra, vui lòng đợi ván kế tiếp để tham gia!|#D97706");
+                return;
+            }
+
             // 1. Nếu người gửi là người vẽ
             if (sender.getPlayer().isDrawer()) {
                 // Kiểm tra xem người vẽ có cố tình gõ từ khóa lộ liễu không
@@ -406,7 +433,7 @@ public class Room {
         boolean allGuessed = true;
         int guesserCount = 0;
 
-        for (ClientHandler ch : clients) {
+        for (ClientHandler ch : activePlayers) {
             if (!ch.getPlayer().isDrawer()) {
                 guesserCount++;
                 if (!ch.getPlayer().hasGuessedCorrectly()) {
@@ -444,7 +471,7 @@ public class Room {
             }
         }
         String hostName = host != null ? host.getPlayer().getUsername() : "";
-        String msg = Protocol.ROOM_UPDATE + "|" + id + "|" + sbPlayers.toString() + "|" + hostName;
+        String msg = Protocol.ROOM_UPDATE + "|" + id + "|" + sbPlayers.toString() + "|" + hostName + "|" + state.name();
         broadcast(msg);
     }
 
@@ -452,7 +479,7 @@ public class Room {
      * Tạo chuỗi bảng xếp hạng điểm: "user1:100,user2:80,user3:50"
      */
     public String getLeaderboardString() {
-        List<ClientHandler> sorted = new ArrayList<>(clients);
+        List<ClientHandler> sorted = new ArrayList<>(activePlayers.isEmpty() ? clients : activePlayers);
         sorted.sort((a, b) -> Integer.compare(b.getPlayer().getScore(), a.getPlayer().getScore()));
 
         StringBuilder sb = new StringBuilder();

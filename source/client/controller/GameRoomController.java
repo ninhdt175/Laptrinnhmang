@@ -73,7 +73,8 @@ public class GameRoomController implements ServerListener {
         switch (action) {
             case Protocol.ROOM_UPDATE:
                 if (params.length >= 3) {
-                    view.updateRoom(params[0], params[1], params[2]);
+                    boolean isWaiting = params.length < 4 || "WAITING".equalsIgnoreCase(params[3]);
+                    view.updateRoom(params[0], params[1], params[2], isWaiting);
                 }
                 break;
 
